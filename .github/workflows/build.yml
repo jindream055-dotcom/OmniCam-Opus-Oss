@@ -36,8 +36,13 @@ jobs:
           if (-not $manager) { throw 'sdkmanager not found' }
           1..100 | ForEach-Object { 'y' } | & $manager --licenses
           if ($LASTEXITCODE -ne 0) { throw 'SDK licenses failed' }
-          & $manager 'platforms;android-37' 'ndk;29.0.14206865' 'cmake;3.22.1' 'build-tools;36.0.0'
-          if ($LASTEXITCODE -ne 0) { throw 'SDK installation failed' }
+          & $manager --install --channel=0 'platforms;android-37.0'
+          if ($LASTEXITCODE -ne 0) {
+            & $manager --list --channel=3 | Select-String 'platforms;android-37|platforms;android-CinnamonBun|ndk;29|build-tools;37'
+            throw 'Android SDK 37.0 installation failed'
+          }
+          & $manager --install --channel=3 'ndk;29.0.14206865' 'cmake;3.22.1' 'build-tools;36.0.0'
+          if ($LASTEXITCODE -ne 0) { throw 'NDK, CMake or build-tools installation failed' }
           Set-Content local.properties -Encoding utf8NoBOM -Value ('sdk.dir=' + $sdk.Replace('\','/'))
       - name: Build and sign test module
         shell: pwsh
