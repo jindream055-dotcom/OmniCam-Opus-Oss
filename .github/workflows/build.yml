@@ -1,1 +1,63 @@
-.github/workflows/build.yml
+name: Build OmniCam Opus (experimental)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: benbaobaoshigemi/OmniCam-Opus-Oss
+          ref: refs/pull/1/head
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Set up Android tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install numpy pycryptodome
+          if ($LASTEXITCODE -ne 0) { throw 'pip failed' }
+          $sdk = $env:ANDROID_HOME
+          if (-not $sdk) { $sdk = $env:ANDROID_SDK_ROOT }
+          if (-not $sdk) { throw 'Android SDK missing on runner' }
+          $manager = Join-Path $sdk 'cmdline-tools/latest/bin/sdkmanager.bat'
+          if (-not (Test-Path $manager)) {
+            $manager = (Get-ChildItem (Join-Path $sdk 'cmdline-tools') -Filter sdkmanager.bat -Recurse | Select-Object -First 1).FullName
+          }
+          if (-not $manager) { throw 'sdkmanager not found' }
+          1..100 | ForEach-Object { 'y' } | & $manager --licenses
+          if ($LASTEXITCODE -ne 0) { throw 'SDK licenses failed' }
+          & $manager 'platforms;android-37' 'ndk;29.0.14206865' 'cmake;3.22.1' 'build-tools;36.0.0'
+          if ($LASTEXITCODE -ne 0) { throw 'SDK installation failed' }
+          Set-Content local.properties -Encoding utf8NoBOM -Value ('sdk.dir=' + $sdk.Replace('\','/'))
+      - name: Build and sign test module
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $password = [guid]::NewGuid().ToString('N')
+          Write-Output "::add-mask::$password"
+          $env:OMNICAM_KEYSTORE = Join-Path $env:RUNNER_TEMP 'opus-test.p12'
+          $env:OMNICAM_KEYSTORE_PASSWORD = $password
+          $env:OMNICAM_PYTHON = 'python'
+          keytool -genkeypair -storetype PKCS12 -keystore $env:OMNICAM_KEYSTORE -storepass $password -keypass $password -alias grport -keyalg RSA -keysize 2048 -validity 3650 -dname 'CN=OmniCam personal test'
+          if ($LASTEXITCODE -ne 0) { throw 'Signing key failed' }
+          .\build.ps1
+          $zip = Get-Item 'OmniCam-Opus-3.4.0-KSU.zip' -ErrorAction Stop
+          python -c "import zipfile; z=zipfile.ZipFile('OmniCam-Opus-3.4.0-KSU.zip'); assert z.testzip() is None; n=z.namelist(); assert 'module.prop' in n; assert 'payload/monopan/monopan_helper' in n; assert any(x.startswith('omnicam-muse-') and x.endswith('.apk') for x in n)"
+          if ($LASTEXITCODE -ne 0) { throw 'Module structure check failed' }
+          Get-FileHash $zip.FullName -Algorithm SHA256 | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OmniCam-Opus-3.4.0-KSU-experimental
+          path: OmniCam-Opus-3.4.0-KSU.zip
+          if-no-files-found: error
+          retention-days: 7
