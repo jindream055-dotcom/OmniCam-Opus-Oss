@@ -1,0 +1,80 @@
+name: OmniCam V4 - verified old reference
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: benbaobaoshigemi/OmniCam-Opus-Oss
+          ref: daa5ed65b6ee5879567e2bd05b76a2e3fa074cd7
+          path: upstream
+          persist-credentials: false
+          lfs: true
+      - name: Collect verified reference files only
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib, shutil, subprocess
+          root = pathlib.Path("upstream")
+          out = pathlib.Path("reference")
+          out.mkdir(exist_ok=True)
+          manifest = json.loads((root/"stock/manifest.json").read_text(encoding="utf-8"))
+          assert "17.0.1.200" in manifest["sources"]["pma110"]
+          commit = subprocess.check_output(["git","-C",str(root),"rev-parse","HEAD"],text=True).strip()
+          assert commit == "daa5ed65b6ee5879567e2bd05b76a2e3fa074cd7"
+          (out/"commit.txt").write_text(commit+"\n")
+          shutil.copy2(root/"stock/manifest.json",out/"manifest.json")
+          wanted = {"libAlgoInterface.so","libmsnativefilter.so","libBasicTonePhoto.so",
+                    "oplus_camera_algo_switch_config","oplus_camera_aps_config",
+                    "oplus_camera_config","oplus_camera_preview_decision_config.json"}
+          seen = set()
+          report = []
+          for e in manifest["files"]:
+              source, _, path = e.get("from","").partition(":")
+              name = pathlib.PurePosixPath(path).name
+              if source != "pma110" or name not in wanted:
+                  continue
+              rel = path.lstrip("/")
+              src = root/"stock/originals"/source/rel
+              if not src.is_file() and e["kind"] == "copy":
+                  src = root/e["out"]
+              expected = e["stock_sha256"]
+              actual = hashlib.sha256(src.read_bytes()).hexdigest() if src.is_file() else "MISSING"
+              ok = actual == expected
+              report.append({"path":path,"source":str(src),"expected":expected,"actual":actual,"ok":ok})
+              if ok:
+                  dst = out/"originals"/rel
+                  dst.parent.mkdir(parents=True,exist_ok=True)
+                  shutil.copy2(src,dst)
+                  seen.add(name)
+              if e["kind"] in ("bsdiff","text"):
+                  suffix = ".bsdiff" if e["kind"] == "bsdiff" else ".patch"
+                  patch = pathlib.Path("stock/diffs")/(e["out"].removeprefix("module/")+suffix)
+                  if (root/patch).is_file():
+                      dst = out/patch
+                      dst.parent.mkdir(parents=True,exist_ok=True)
+                      shutil.copy2(root/patch,dst)
+          for rel in ("tools/patch_algo_interface.py","tools/patch_msnativefilter.py",
+                      "tools/stock_diff.py","docs/STOCK.md"):
+              if (root/rel).is_file():
+                  dst = out/rel
+                  dst.parent.mkdir(parents=True,exist_ok=True)
+                  shutil.copy2(root/rel,dst)
+          # The security library is deliberately not exported; it is not needed for instruction relocation.
+          (out/"audit.json").write_text(json.dumps({"files":report,"missing":sorted(wanted-seen)},indent=2))
+          print(json.dumps({"verified":sorted(seen),"missing":sorted(wanted-seen)},indent=2))
+          if wanted-seen:
+              raise SystemExit("Missing or hash-mismatched reference files")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: OmniCam-V4-old-reference-NOT-FLASHABLE
+          path: reference/
+          if-no-files-found: warn
+          retention-days: 1
