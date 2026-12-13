@@ -1,4 +1,4 @@
-name: OmniCam PMA110 v2 - unsigned APK diagnostic
+name: OmniCam PMA110 v3 - APK build and audit
 on:
   workflow_dispatch:
 permissions:
@@ -21,6 +21,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Audit upstream stock hashes against previous PMA110 collection
+        id: firmware_audit
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -54,6 +55,7 @@ jobs:
           '@ | python -
           if ($LASTEXITCODE -ne 0) { throw 'Firmware audit failed' }
       - name: Install Android build tools
+        id: android_tools
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -74,45 +76,75 @@ jobs:
           & $manager --install --channel=3 'ndk;29.0.14206865' 'cmake;3.22.1' 'build-tools;36.0.0'
           if ($LASTEXITCODE -ne 0) { throw 'Android native tools installation failed' }
           Set-Content local.properties -Encoding utf8NoBOM -Value ('sdk.dir=' + $sdk.Replace('\','/'))
-      - name: Check upstream stock consistency
+      - name: Check upstream stock consistency (report only)
+        id: stock_audit
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          # A failed vendor consistency check blocks flashing, not the separate APK diagnostic.
-          # Keep every mismatch and never rewrite manifest hashes or vendor payloads here.
           $PSNativeCommandUseErrorActionPreference = $false
+          # Preserve the real audit exit code without letting the Actions pwsh
+          # wrapper propagate it to the separate unsigned APK build step.
           python tools/stock_diff.py check 2>&1 | Tee-Object audit/stock-check.log
           $code = $LASTEXITCODE
           "stock_check_exit=$code" | Set-Content audit/stock-check-status.txt
           if ($code -ne 0) {
-            Write-Output "::warning::Upstream vendor payload audit failed (exit $code); APK-only diagnostic continues. No flashable module will be produced."
+            Write-Output "::warning::Stock audit exit $code. Vendor payloads remain unverified. No module will be packaged."
           }
+          exit 0
       - name: Compile unsigned baseline APK only
+        id: apk_build
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $env:OMNICAM_PYTHON = 'python'
-          if (Test-Path port.keystore) { throw 'Unexpected signing key in checkout' }
-          Remove-Item Env:OMNICAM_KEYSTORE -ErrorAction SilentlyContinue
-          Remove-Item Env:OMNICAM_KEYSTORE_PASSWORD -ErrorAction SilentlyContinue
-          # Invoke the upstream Gradle wrapper directly; do not invoke module packaging.
           $PSNativeCommandUseErrorActionPreference = $false
+          $env:OMNICAM_PYTHON = 'python'
+          New-Item -ItemType Directory -Force audit | Out-Null
+          $log = Join-Path (Get-Location) 'audit/build.log'
+          'APK build step started (unsigned, diagnostic only)' | Set-Content $log
+          'STARTED' | Set-Content audit/build-status.txt
           try {
-            .\gradle.ps1 :app:assembleRelease 2>&1 | Tee-Object audit/build.log
-            if ($LASTEXITCODE -ne 0) { throw 'Gradle build failed' }
+            if (Test-Path port.keystore) { throw 'Unexpected signing key in checkout' }
+            Remove-Item Env:OMNICAM_KEYSTORE -ErrorAction SilentlyContinue
+            Remove-Item Env:OMNICAM_KEYSTORE_PASSWORD -ErrorAction SilentlyContinue
+            if (-not (Test-Path .\gradle.ps1)) { throw 'Upstream Gradle launcher missing' }
+            & .\gradle.ps1 :app:assembleRelease --stacktrace 2>&1 | Tee-Object -FilePath $log -Append
+            $code = $LASTEXITCODE
+            if ($code -ne 0) { throw "Gradle exit code: $code" }
+            $apk = Get-Item 'app/build/outputs/apk/release/app-release-unsigned.apk' -ErrorAction Stop
+            python -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; assert 'AndroidManifest.xml' in z.namelist()" $apk.FullName
+            if ($LASTEXITCODE -ne 0) { throw 'APK validation failed' }
+            Copy-Item $apk.FullName audit/OmniCam-baseline-UNSIGNED-NOT-INSTALLABLE.apk
+            Get-FileHash $apk.FullName -Algorithm SHA256 | Format-List | Out-String | Set-Content audit/apk-sha256.txt
+            'SUCCESS - unsigned APK only; firmware compatibility not established' | Set-Content audit/build-status.txt
           } catch {
-            $_ | Out-String | Add-Content audit/build.log
+            $_ | Out-String | Add-Content $log
+            'FAILED - see build.log' | Set-Content audit/build-status.txt
             throw
           }
-          $apk = Get-Item 'app/build/outputs/apk/release/app-release-unsigned.apk' -ErrorAction Stop
-          python -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; assert 'AndroidManifest.xml' in z.namelist()" $apk.FullName
-          if ($LASTEXITCODE -ne 0) { throw 'APK validation failed' }
-          Copy-Item $apk.FullName audit/OmniCam-baseline-UNSIGNED-NOT-INSTALLABLE.apk
-          Get-FileHash $apk.FullName -Algorithm SHA256 | Format-List | Out-String | Set-Content audit/apk-sha256.txt
+          exit 0
+      - name: Save workflow step status
+        if: always()
+        shell: pwsh
+        env:
+          FIRMWARE_OUTCOME: ${{ steps.firmware_audit.outcome }}
+          SDK_OUTCOME: ${{ steps.android_tools.outcome }}
+          STOCK_OUTCOME: ${{ steps.stock_audit.outcome }}
+          APK_OUTCOME: ${{ steps.apk_build.outcome }}
+        run: |
+          New-Item -ItemType Directory -Force audit | Out-Null
+          @(
+            "firmware_audit=$env:FIRMWARE_OUTCOME"
+            "android_tools=$env:SDK_OUTCOME"
+            "stock_audit=$env:STOCK_OUTCOME (real exit code in stock-check-status.txt)"
+            "apk_build=$env:APK_OUTCOME"
+            'NOT FLASHABLE - no module packaging performed'
+          ) | Set-Content audit/workflow-status.txt
+          Get-Content audit/workflow-status.txt
+          exit 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: OmniCam-PMA110-v2-UNSIGNED-NOT-FLASHABLE
+          name: OmniCam-PMA110-v3-UNSIGNED-NOT-FLASHABLE
           path: audit/
           if-no-files-found: warn
           retention-days: 7
