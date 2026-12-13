@@ -1,4 +1,4 @@
-name: OmniCam PMA110 - baseline and firmware audit
+name: OmniCam PMA110 v2 - unsigned APK diagnostic
 on:
   workflow_dispatch:
 permissions:
@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: benbaobaoshigemi/OmniCam-Opus-Oss
-          ref: refs/pull/1/head
+          ref: daa5ed65b6ee5879567e2bd05b76a2e3fa074cd7
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -77,8 +77,16 @@ jobs:
       - name: Check upstream stock consistency
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          # A failed vendor consistency check blocks flashing, not the separate APK diagnostic.
+          # Keep every mismatch and never rewrite manifest hashes or vendor payloads here.
+          $PSNativeCommandUseErrorActionPreference = $false
           python tools/stock_diff.py check 2>&1 | Tee-Object audit/stock-check.log
-          if ($LASTEXITCODE -ne 0) { throw 'Upstream stock check failed' }
+          $code = $LASTEXITCODE
+          "stock_check_exit=$code" | Set-Content audit/stock-check-status.txt
+          if ($code -ne 0) {
+            Write-Output "::warning::Upstream vendor payload audit failed (exit $code); APK-only diagnostic continues. No flashable module will be produced."
+          }
       - name: Compile unsigned baseline APK only
         shell: pwsh
         run: |
@@ -87,8 +95,15 @@ jobs:
           if (Test-Path port.keystore) { throw 'Unexpected signing key in checkout' }
           Remove-Item Env:OMNICAM_KEYSTORE -ErrorAction SilentlyContinue
           Remove-Item Env:OMNICAM_KEYSTORE_PASSWORD -ErrorAction SilentlyContinue
-          .\build.ps1 2>&1 | Tee-Object audit/build.log
-          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          # Invoke the upstream Gradle wrapper directly; do not invoke module packaging.
+          $PSNativeCommandUseErrorActionPreference = $false
+          try {
+            .\gradle.ps1 :app:assembleRelease 2>&1 | Tee-Object audit/build.log
+            if ($LASTEXITCODE -ne 0) { throw 'Gradle build failed' }
+          } catch {
+            $_ | Out-String | Add-Content audit/build.log
+            throw
+          }
           $apk = Get-Item 'app/build/outputs/apk/release/app-release-unsigned.apk' -ErrorAction Stop
           python -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; assert 'AndroidManifest.xml' in z.namelist()" $apk.FullName
           if ($LASTEXITCODE -ne 0) { throw 'APK validation failed' }
@@ -97,7 +112,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: OmniCam-PMA110-baseline-NOT-FLASHABLE
+          name: OmniCam-PMA110-v2-UNSIGNED-NOT-FLASHABLE
           path: audit/
           if-no-files-found: warn
           retention-days: 7
