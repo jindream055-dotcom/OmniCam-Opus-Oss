@@ -1,0 +1,96 @@
+name: OmniCam PMA110 V4 - POP and gallery hook
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: benbaobaoshigemi/OmniCam-Opus-Oss
+          ref: daa5ed65b6ee5879567e2bd05b76a2e3fa074cd7
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Apply verified PMA110 gallery and no-palette source changes
+        id: source_patch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD).Trim() -ne 'daa5ed65b6ee5879567e2bd05b76a2e3fa074cd7') { throw 'Unexpected source commit' }
+          @'
+          #!/usr/bin/env python3
+          """Apply focused PMA110 gallery/POP source adaptation to the pinned upstream tree.
+          No binary payloads are changed or packaged by this script.
+          """
+          import pathlib, json, hashlib
+          root=pathlib.Path('.')
+          expected_commit = 'daa5ed65b6ee5879567e2bd05b76a2e3fa074cd7'
+          source_hashes = {'app/src/main/java/local/jiege/hook/x10/X10FilterPort.java': '813b89e0bb0973e418b4b6fe95d0e1fd90f6cc7d5d65aed27f52c65cecd24b4a', 'app/src/main/java/local/jiege/hook/palette/GalleryColorPalette.java': '38c9ff5a0f4cc0fc3378961cd39deb32beb84650d8bb5358b9c2aee359b4ce2b', 'app/src/main/java/local/jiege/hook/palette/GalleryFilters.java': 'c04bf032576bbb481f731fd7c23c5bc5406d0dec326708cda94e24c115addb5b', 'app/src/main/java/local/jiege/hook/gallery/GallerySortSize.java': '76672d588ec67bc300e5e872e787d658ed997ee97a13600a64bca1b93c3c12c7', 'app/src/main/assets/symbols.json': '3e5e2d71cd6d509111528d1cbc265f64f4973d622a3d1694678d2edf98ad67ba'}
+          paths = {'x10': 'app/src/main/java/local/jiege/hook/x10/X10FilterPort.java', 'palette': 'app/src/main/java/local/jiege/hook/palette/GalleryColorPalette.java', 'filters': 'app/src/main/java/local/jiege/hook/palette/GalleryFilters.java', 'sort': 'app/src/main/java/local/jiege/hook/gallery/GallerySortSize.java'}
+          expected = {'MasterVM.itemSize': {'kind': 'field', 'in': 'com.oplus.gallery.photoeditor.editingvvm.watermarkmaster.WatermarkMasterVM', 'static': True, 'type': 'int', 'readBy': ['@StyleProvider.query']}, 'MasterVM.styleItems': {'kind': 'method', 'in': 'com.oplus.gallery.photoeditor.editingvvm.watermarkmaster.WatermarkMasterVM', 'params': ['java.util.ArrayList', 'int[]', 'int'], 'ret': 'java.util.ArrayList'}, 'SortMenu': {'kind': 'class', 'fieldTypes': ['com.coui.appcompat.toolbar.COUIToolbar', 'androidx.lifecycle.LifecycleOwner', 'kotlin.jvm.functions.Function1']}, 'SortMenu.callback': {'kind': 'field', 'in': '@SortMenu', 'type': 'kotlin.jvm.functions.Function1'}, 'MasterVM.photoSupports': {'kind': 'method', 'in': 'com.oplus.gallery.photoeditor.editingvvm.watermarkmaster.WatermarkMasterVM', 'static': True, 'params': ['com.oplus.gallery.photoeditor.editingvvm.watermarkmaster.WatermarkMasterVM', 'int'], 'ret': 'boolean'}, 'MasterVM.onImagePack': {'kind': 'method', 'in': 'com.oplus.gallery.photoeditor.editingvvm.watermarkmaster.WatermarkMasterVM', 'strings': ['[addWatermarkForStyleSync] styleId:']}, 'MasterVM.applyStyle': {'kind': 'method', 'in': 'com.oplus.gallery.photoeditor.editingvvm.watermarkmaster.WatermarkMasterVM', 'static': True, 'params': ['com.oplus.gallery.photoeditor.editingvvm.watermarkmaster.WatermarkMasterVM', 'java.lang.String', 'com.oplus.gallery.framework.abilities.watermark.masterstyle.WatermarkMasterStyle', None, 'com.oplus.gallery.photoeditor.editingvvm.watermarkmaster.data.WatermarkEffectPhase', 'int'], 'ret': 'void'}}
+          updates = {'MasterVM.itemSize': {'kind': 'field', 'in': 'com.oplus.gallery.photoeditor.editingvvm.watermarkmaster.a', 'static': True, 'type': 'int', 'readBy': ['@StyleProvider.query']}, 'MasterVM.styleItems': {'kind': 'method', 'in': 'com.oplus.gallery.photoeditor.editingvvm.watermarkmaster.a', 'params': ['java.util.ArrayList', 'int[]', 'int'], 'ret': 'java.util.ArrayList'}, 'SortMenu': {'kind': 'class', 'fieldTypes': ['com.coui.appcompat.toolbar.COUIToolbar', 'androidx.lifecycle.LifecycleOwner', 'com.oplus.aiunit.vision.d65']}, 'SortMenu.callback': {'kind': 'field', 'in': '@SortMenu', 'type': 'com.oplus.aiunit.vision.d65'}, 'MasterVM.photoSupports': {'kind': 'method', 'in': 'com.oplus.gallery.photoeditor.editingvvm.watermarkmaster.a', 'static': True, 'params': ['com.oplus.gallery.photoeditor.editingvvm.watermarkmaster.a', 'int'], 'ret': 'boolean'}, 'MasterVM.onImagePack': {'kind': 'method', 'in': 'com.oplus.gallery.photoeditor.editingvvm.watermarkmaster.a', 'strings': ['[addWatermarkForStyleSync] styleId:']}, 'MasterVM.applyStyle': {'kind': 'method', 'in': 'com.oplus.gallery.photoeditor.editingvvm.watermarkmaster.a', 'static': True, 'params': ['com.oplus.gallery.photoeditor.editingvvm.watermarkmaster.a', 'java.lang.String', 'com.oplus.gallery.framework.abilities.watermark.masterstyle.WatermarkMasterStyle', None, 'com.oplus.gallery.photoeditor.editingvvm.watermarkmaster.data.WatermarkEffectPhase', 'int'], 'ret': 'void'}}
+          edits = {'x10': [('        hookPalette(classLoader);\n        hookPaletteColors(classLoader);\n        hookPaletteCapture(classLoader);', '        // PMA110 focus build: do not inject X10 palette capture or UI hooks.')], 'palette': [('        if (!hookSdkLoader(classLoader)) return;\n        try {\n            XposedBridge.hookMethod(Symbols.get().method("Config.getBoolean"), new XC_MethodHook() {\n                @Override protected void beforeHookedMethod(MethodHookParam param) {\n                    if (FEATURE.equals(param.args[0])) param.setResult(Boolean.TRUE);\n                }\n            });\n            GalleryPaletteScope.install(classLoader);\n            Log.i(TAG, "gallery palette editor enabled");\n        } catch (Throwable error) {\n            Log.e(TAG, "gallery palette switch hook failed", error);\n        }', '        // Keep the gallery filter-list hook, but do not force the palette editor.\n        if (hookSdkLoader(classLoader)) Log.i(TAG, "PMA110: filter hooks only; palette not forced");'), ('                    masterWithoutTransformData(loader);\n', '')], 'filters': [('        hookPaletteTables(loader);\n', '')], 'sort': [('        Symbols symbols = Symbols.get();\n        Log.guard(TAG, "gallery size sort clause", () -> hookClauseGenerator(symbols));', '        Symbols symbols = Symbols.get();\n        // Do not install only part of the size-sort menu if the app version changes.\n        if (!symbols.has("SortSize.clause", "SortMenu.configure", "SortMenu.select",\n                "SortMenu.refresh", "SortMenu.context", "SortMenu.items", "SortMenu.maps",\n                "SortMenu.sort", "SortMenu.callback", "SortMenu.viewModel", "SortVm.setSort",\n                "SortVm.sort")) {\n            Log.i(TAG, "PMA110: size-sort symbols incomplete; keeping stock menu");\n            return;\n        }\n        Log.guard(TAG, "gallery size sort clause", () -> hookClauseGenerator(symbols));')]}
+          def load(rel):
+              value=(root/rel).read_text(encoding='utf-8')
+              assert hashlib.sha256(value.encode('utf-8')).hexdigest()==source_hashes[rel], 'Unexpected source: '+rel
+              return value
+          def put(rel,value):
+              (root/rel).write_text(value, encoding='utf-8', newline='\n')
+          rel='app/src/main/assets/symbols.json'
+          spec=json.loads(load(rel))
+          camera_before=json.dumps(spec['camera'],sort_keys=True,ensure_ascii=False)
+          for key,old in expected.items():
+              assert spec['gallery'][key]==old, key
+              spec['gallery'][key]=updates[key]
+          assert json.dumps(spec['camera'],sort_keys=True,ensure_ascii=False)==camera_before
+          assert len(spec['gallery'])==63
+          pending={rel:json.dumps(spec,ensure_ascii=False,indent=2)+'\n'}
+          for key,rel in paths.items():
+              value=load(rel)
+              for before,after in edits[key]:
+                  assert value.count(before)==1, 'Non-unique edit: '+rel
+                  value=value.replace(before,after,1)
+              pending[rel]=value
+          for rel,value in pending.items():put(rel,value)
+          report={'target':'PMA110 17.0.2.300; gallery DEX reference 17.31.12 (historical collection)',
+                  'changed_gallery_rules':list(updates),'camera_symbol_rules_unchanged':True,
+                  'palette_injection_hooks_disabled':True,'stock_mount_guard_preserved':True,
+                  'status':'SOURCE_PATCH_ONLY_RUNTIME_UNVERIFIED'}
+          (root/'audit').mkdir(exist_ok=True)
+          (root/'audit/gallery-source-patch.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
+          print(json.dumps(report,indent=2))
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'PMA110 source patch failed' }
+          git diff --stat
+          if ($LASTEXITCODE -ne 0) { throw 'Source diff failed' }
+      - name: Audit upstream stock hashes against previous PMA110 collection
+        id: firmware_audit
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force audit | Out-Null
+          git rev-parse HEAD | Set-Content audit/source-commit.txt
+          @'
+          import json, pathlib
+          known = {
+            '/odm/lib64/libAlgoInterface.so': 'cbe088de7e079217dcd779edf106a374702d0b82bd23e0bd98bc5cf80068d1b6',
+            '/odm/lib64/libmsnativefilter.so': '43c6c96aecc1477063159aed79dd34ad855ca455bd3870d97718912c960d78cf',
+            '/odm/lib64/libBasicTonePhoto.so': 'baf6499d7bc2dc2bc30ba2c45ba7071a26c5b7622a40cfdea59f25fa191cc612',
+            '/odm/etc/camera/config/oplus_camera_algo_switch_config': 'b7ce00ab1c9267e3fb80378fdca041e5c6b3fe5e3e4c2b935bd232bd92e0c29e',
+            '/odm/etc/camera/config/oplus_camera_aps_config': '3ff3aa25e3cf0da39bc86501db4a025d9ed8a5ca08da64867370c219f9256a40',
+            '/odm/etc/camera/config/oplus_camera_config': '54b4c0161402bec58cfcaf902a2c43fad39b49e3cdfd660777b5172df8489df3',
+            '/odm/etc/camera/config/oplus_camera_preview_decision_config.json': 'd47d1d54182d68f854620e69dfdccbc38e21e7a452a93dd2aeaa5ea713e120b3',
+          }
+          m = json.loads(pathlib.Path('stock/manifest.json').read_text(encoding='utf-8'))
+          rows = ['REFERENCE ONLY - NOT FLASHABLE', 'Historical target: PMA110_17.0.2.300(CN01); live device not verified.', 'Upstream: '+str(m.get('sources',{}).get('pma110')), 'status\tpath\tupstream_stock_sha256\tprevious_device_sha256']
+          for p, h in known.items():
+              entries = [e for e in m['files'] if e.get('from') == 'pma110:'+p]
