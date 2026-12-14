@@ -1,4 +1,4 @@
-name: OmniCam PMA110 V4 - POP and gallery hook
+name: OmniCam PMA110 V4.1 - POP and gallery hook
 on:
   workflow_dispatch:
 permissions:
@@ -79,18 +79,126 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force audit | Out-Null
           git rev-parse HEAD | Set-Content audit/source-commit.txt
-          @'
-          import json, pathlib
-          known = {
-            '/odm/lib64/libAlgoInterface.so': 'cbe088de7e079217dcd779edf106a374702d0b82bd23e0bd98bc5cf80068d1b6',
-            '/odm/lib64/libmsnativefilter.so': '43c6c96aecc1477063159aed79dd34ad855ca455bd3870d97718912c960d78cf',
-            '/odm/lib64/libBasicTonePhoto.so': 'baf6499d7bc2dc2bc30ba2c45ba7071a26c5b7622a40cfdea59f25fa191cc612',
-            '/odm/etc/camera/config/oplus_camera_algo_switch_config': 'b7ce00ab1c9267e3fb80378fdca041e5c6b3fe5e3e4c2b935bd232bd92e0c29e',
-            '/odm/etc/camera/config/oplus_camera_aps_config': '3ff3aa25e3cf0da39bc86501db4a025d9ed8a5ca08da64867370c219f9256a40',
-            '/odm/etc/camera/config/oplus_camera_config': '54b4c0161402bec58cfcaf902a2c43fad39b49e3cdfd660777b5172df8489df3',
-            '/odm/etc/camera/config/oplus_camera_preview_decision_config.json': 'd47d1d54182d68f854620e69dfdccbc38e21e7a452a93dd2aeaa5ea713e120b3',
+          (@(
+            'import json, pathlib'
+            'known = {'
+            '  ''/odm/lib64/libAlgoInterface.so'': ''cbe088de7e079217dcd779edf106a374702d0b82bd23e0bd98bc5cf80068d1b6'','
+            '  ''/odm/lib64/libmsnativefilter.so'': ''43c6c96aecc1477063159aed79dd34ad855ca455bd3870d97718912c960d78cf'','
+            '  ''/odm/lib64/libBasicTonePhoto.so'': ''baf6499d7bc2dc2bc30ba2c45ba7071a26c5b7622a40cfdea59f25fa191cc612'','
+            '  ''/odm/etc/camera/config/oplus_camera_algo_switch_config'': ''b7ce00ab1c9267e3fb80378fdca041e5c6b3fe5e3e4c2b935bd232bd92e0c29e'','
+            '  ''/odm/etc/camera/config/oplus_camera_aps_config'': ''3ff3aa25e3cf0da39bc86501db4a025d9ed8a5ca08da64867370c219f9256a40'','
+            '  ''/odm/etc/camera/config/oplus_camera_config'': ''54b4c0161402bec58cfcaf902a2c43fad39b49e3cdfd660777b5172df8489df3'','
+            '  ''/odm/etc/camera/config/oplus_camera_preview_decision_config.json'': ''d47d1d54182d68f854620e69dfdccbc38e21e7a452a93dd2aeaa5ea713e120b3'','
+            '}'
+            'm = json.loads(pathlib.Path(''stock/manifest.json'').read_text(encoding=''utf-8''))'
+            'rows = [''REFERENCE ONLY - NOT FLASHABLE'', ''Historical target: PMA110_17.0.2.300(CN01); live device not verified.'', ''Upstream: ''+str(m.get(''sources'',{}).get(''pma110'')), ''status\tpath\tupstream_stock_sha256\tprevious_device_sha256'']'
+            'for p, h in known.items():'
+            '    entries = [e for e in m[''files''] if e.get(''from'') == ''pma110:''+p]'
+            '    if not entries:'
+            '        rows.append(f''NO_MANIFEST_ENTRY\t{p}\t-\t{h}'')'
+            '    for e in entries:'
+            '        old = e.get(''stock_sha256'','''')'
+            '        status = ''MATCH'' if old == h else (''MISMATCH'' if old else ''NO_HASH'')'
+            '        rows.append(f''{status}\t{p}\t{old}\t{h}'')'
+            'rows.append(''No binary patch or manifest hashes have been rebased. No compatibility claim.'')'
+            'result = ''\n''.join(rows)+''\n'''
+            'pathlib.Path(''audit/firmware-audit.txt'').write_text(result, encoding=''utf-8'')'
+            'print(result)'
+          ) -join "`n") | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Firmware audit failed' }
+      - name: Install Android build tools
+        id: android_tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install numpy pycryptodome bsdiff4
+          if ($LASTEXITCODE -ne 0) { throw 'pip failed' }
+          $sdk = $env:ANDROID_HOME
+          if (-not $sdk) { $sdk = $env:ANDROID_SDK_ROOT }
+          if (-not $sdk) { throw 'Android SDK missing' }
+          $manager = Join-Path $sdk 'cmdline-tools/latest/bin/sdkmanager.bat'
+          if (-not (Test-Path $manager)) {
+            $manager = (Get-ChildItem (Join-Path $sdk 'cmdline-tools') -Filter sdkmanager.bat -Recurse | Select-Object -First 1).FullName
           }
-          m = json.loads(pathlib.Path('stock/manifest.json').read_text(encoding='utf-8'))
-          rows = ['REFERENCE ONLY - NOT FLASHABLE', 'Historical target: PMA110_17.0.2.300(CN01); live device not verified.', 'Upstream: '+str(m.get('sources',{}).get('pma110')), 'status\tpath\tupstream_stock_sha256\tprevious_device_sha256']
-          for p, h in known.items():
-              entries = [e for e in m['files'] if e.get('from') == 'pma110:'+p]
+          if (-not $manager) { throw 'sdkmanager not found' }
+          1..100 | ForEach-Object { 'y' } | & $manager --licenses
+          if ($LASTEXITCODE -ne 0) { throw 'SDK licenses failed' }
+          & $manager --install --channel=0 'platforms;android-37.0'
+          if ($LASTEXITCODE -ne 0) { throw 'SDK API 37 installation failed' }
+          & $manager --install --channel=3 'ndk;29.0.14206865' 'cmake;3.22.1' 'build-tools;36.0.0'
+          if ($LASTEXITCODE -ne 0) { throw 'Android native tools installation failed' }
+          Set-Content local.properties -Encoding utf8NoBOM -Value ('sdk.dir=' + $sdk.Replace('\','/'))
+      - name: Check upstream stock consistency (report only)
+        id: stock_audit
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          # Preserve the real audit exit code without letting the Actions pwsh
+          # wrapper propagate it to the separate unsigned APK build step.
+          python tools/stock_diff.py check 2>&1 | Tee-Object audit/stock-check.log
+          $code = $LASTEXITCODE
+          "stock_check_exit=$code" | Set-Content audit/stock-check-status.txt
+          if ($code -ne 0) {
+            Write-Output "::warning::Stock audit exit $code. Vendor payloads remain unverified. No module will be packaged."
+          }
+          exit 0
+      - name: Compile unsigned gallery-adapted APK only
+        id: apk_build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $env:OMNICAM_PYTHON = 'python'
+          New-Item -ItemType Directory -Force audit | Out-Null
+          $log = Join-Path (Get-Location) 'audit/build.log'
+          'PMA110 gallery-adapted APK build started (unsigned; no module packaging)' | Set-Content $log
+          'STARTED' | Set-Content audit/build-status.txt
+          try {
+            if (Test-Path port.keystore) { throw 'Unexpected signing key in checkout' }
+            Remove-Item Env:OMNICAM_KEYSTORE -ErrorAction SilentlyContinue
+            Remove-Item Env:OMNICAM_KEYSTORE_PASSWORD -ErrorAction SilentlyContinue
+            if (-not (Test-Path .\gradle.ps1)) { throw 'Upstream Gradle launcher missing' }
+            & .\gradle.ps1 :app:assembleRelease --stacktrace 2>&1 | Tee-Object -FilePath $log -Append
+            $code = $LASTEXITCODE
+            if ($code -ne 0) { throw "Gradle exit code: $code" }
+            $apk = Get-Item 'app/build/outputs/apk/release/app-release-unsigned.apk' -ErrorAction Stop
+            python -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; assert 'AndroidManifest.xml' in z.namelist(); import json; g=json.loads(z.read('assets/symbols.json'))['gallery']; assert g['MasterVM.itemSize']['in']=='com.oplus.gallery.photoeditor.editingvvm.watermarkmaster.a'; assert g['SortMenu.callback']['type']=='com.oplus.aiunit.vision.d65'" $apk.FullName
+            if ($LASTEXITCODE -ne 0) { throw 'APK validation failed' }
+            Copy-Item $apk.FullName audit/OmniCam-PMA110-V4-GALLERY-UNSIGNED.apk
+            Get-FileHash $apk.FullName -Algorithm SHA256 | Format-List | Out-String | Set-Content audit/apk-sha256.txt
+            'SUCCESS - unsigned APK only; firmware compatibility not established' | Set-Content audit/build-status.txt
+          } catch {
+            $_ | Out-String | Add-Content $log
+            'FAILED - see build.log' | Set-Content audit/build-status.txt
+            throw
+          }
+          exit 0
+      - name: Save workflow step status
+        if: always()
+        shell: pwsh
+        env:
+          SOURCE_OUTCOME: ${{ steps.source_patch.outcome }}
+          FIRMWARE_OUTCOME: ${{ steps.firmware_audit.outcome }}
+          SDK_OUTCOME: ${{ steps.android_tools.outcome }}
+          STOCK_OUTCOME: ${{ steps.stock_audit.outcome }}
+          APK_OUTCOME: ${{ steps.apk_build.outcome }}
+        run: |
+          New-Item -ItemType Directory -Force audit | Out-Null
+          @(
+            "source_patch=$env:SOURCE_OUTCOME"
+            "firmware_audit=$env:FIRMWARE_OUTCOME"
+            "android_tools=$env:SDK_OUTCOME"
+            "stock_audit=$env:STOCK_OUTCOME (real exit code in stock-check-status.txt)"
+            "apk_build=$env:APK_OUTCOME"
+            'NOT FLASHABLE - no module packaging performed'
+          ) | Set-Content audit/workflow-status.txt
+          Get-Content audit/workflow-status.txt
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: OmniCam-PMA110-V4.1-GALLERY-UNSIGNED-NOT-FLASHABLE
+          path: audit/
+          if-no-files-found: warn
+          retention-days: 7
